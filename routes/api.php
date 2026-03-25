@@ -3,9 +3,12 @@
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
 use App\Events\ChatMessageSent;
+use App\Mail\PasswordResetCode;
 use App\Models\User;
+use App\Models\PasswordReset;
 
 /*
 |--------------------------------------------------------------------------
@@ -82,6 +85,89 @@ Route::post('/logout', function (Request $request) {
         'status' => 'logged_out'
     ]);
 })->middleware('auth:sanctum');
+
+
+/*
+|--------------------------------------------------------------------------
+| PASSWORD RECOVERY
+|--------------------------------------------------------------------------
+*/
+
+Route::post('/forgot-password', function (Request $request) {
+    $request->validate([
+        'email' => 'required|email|exists:users,email',
+    ]);
+
+    $user = User::where('email', $request->email)->first();
+
+    $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+    PasswordReset::create([
+        'user_id' => $user->id,
+        'code' => $code,
+        'expires_at' => now()->addMinutes(10),
+    ]);
+
+    Mail::to($user->email)->send(new PasswordResetCode($code, $user->name));
+
+    return response()->json([
+        'message' => 'Código enviado al correo',
+    ]);
+});
+
+Route::post('/verify-code', function (Request $request) {
+    $request->validate([
+        'email' => 'required|email|exists:users,email',
+        'code' => 'required|string|size:6',
+    ]);
+
+    $user = User::where('email', $request->email)->first();
+
+    $reset = PasswordReset::where('user_id', $user->id)
+        ->where('code', $request->code)
+        ->latest()
+        ->first();
+
+    if (!$reset || !$reset->isValid()) {
+        return response()->json([
+            'message' => 'Código inválido o expirado',
+        ], 401);
+    }
+
+    return response()->json([
+        'message' => 'Código verificado',
+        'reset_token' => base64_encode($reset->id),
+    ]);
+});
+
+Route::post('/reset-password', function (Request $request) {
+    $request->validate([
+        'email' => 'required|email|exists:users,email',
+        'reset_token' => 'required|string',
+        'password' => 'required|min:4',
+    ]);
+
+    try {
+        $resetId = base64_decode($request->reset_token);
+    } catch (\Exception $e) {
+        return response()->json(['message' => 'Token inválido'], 401);
+    }
+
+    $user = User::where('email', $request->email)->first();
+
+    $reset = PasswordReset::find($resetId);
+
+    if (!$reset || $reset->user_id !== $user->id || !$reset->isValid()) {
+        return response()->json(['message' => 'Token expirado'], 401);
+    }
+
+    $user->update(['password' => Hash::make($request->password)]);
+    $reset->update(['used' => true]);
+
+    return response()->json([
+        'message' => 'Contraseña actualizada',
+    ]);
+});
 
 
 /*
