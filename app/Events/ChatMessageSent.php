@@ -3,7 +3,7 @@
 namespace App\Events;
 
 use Illuminate\Broadcasting\Channel;
-use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
@@ -17,14 +17,11 @@ class ChatMessageSent implements ShouldBroadcast
         $this->message = $message;
         $this->from = $from;
     }
-
+    public function broadcastAs(): string{
+        return 'mensaje-enviado';
+    }
     public function broadcastOn()
     {
         return new Channel('chat-condominio');
-    }
-
-    public function broadcastAs()
-    {
-        return 'chat.message';
     }
 }
