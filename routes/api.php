@@ -176,13 +176,26 @@ Route::post('/reset-password', function (Request $request) {
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['auth:sanctum'])->group(function () {
+Route::middleware([
+    'auth:sanctum',
+    'check.session',
+    'ensure.user',
+    'rate.limit',
+])->group(function () {
 
     Route::get('/me', function (Request $request) {
-        return response()->json($request->user());
+        return response()->json([
+            'user' => $request->user(),
+            'roles' => $request->user()->getRoleNames(),
+            'authenticated_at' => now(),
+        ]);
     });
 
     Route::post('/chat/send', function (Request $request) {
+        $request->validate([
+            'message' => 'required|string',
+            'from' => 'required|string',
+        ]);
 
         event(new ChatMessageSent(
             $request->message,
@@ -190,26 +203,50 @@ Route::middleware(['auth:sanctum'])->group(function () {
         ));
 
         return response()->json([
-            'status' => 'ok'
+            'status' => 'ok',
+            'timestamp' => now(),
         ]);
     });
 
-    Route::post('/admin/assign-role', function (Request $request) {
-        $request->validate([
-            'user_id' => 'required|exists:users,id',
-            'role' => 'required|string|in:user,admin',
-        ]);
+    // ADMIN-only routes
+    Route::middleware('check.role:admin')->group(function () {
 
-        if (!$request->user()->hasRole('admin')) {
-            return response()->json(['message' => 'No autorizado'], 403);
-        }
+        Route::post('/admin/assign-role', function (Request $request) {
+            $request->validate([
+                'user_id' => 'required|exists:users,id',
+                'role' => 'required|string|in:user,admin',
+            ]);
 
-        $user = User::findOrFail($request->user_id);
-        $user->syncRoles([$request->role]);
+            $user = User::findOrFail($request->user_id);
+            $user->syncRoles([$request->role]);
 
-        return response()->json([
-            'message' => 'Role asignado',
-            'user' => $user->load('roles')
-        ]);
-    })->middleware('role:admin');
+            return response()->json([
+                'message' => 'Role asignado',
+                'user' => $user->load('roles')
+            ]);
+        });
+
+        Route::get('/admin/users', function (Request $request) {
+            $users = User::with('roles')
+                ->paginate(15);
+
+            return response()->json($users);
+        });
+
+        Route::delete('/admin/users/{id}', function (Request $request, $id) {
+            $user = User::findOrFail($id);
+
+            if ($user->id === $request->user()->id) {
+                return response()->json([
+                    'message' => 'No puedes eliminar tu propio usuario'
+                ], 422);
+            }
+
+            $user->delete();
+
+            return response()->json([
+                'message' => 'Usuario eliminado'
+            ]);
+        });
+    });
 });
